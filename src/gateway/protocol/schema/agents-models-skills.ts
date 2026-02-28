@@ -207,3 +207,33 @@ export const SkillsUpdateParamsSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+
+export const SkillsImportParamsSchema = Type.Object(
+  {
+    mode: Type.Union([Type.Literal("file"), Type.Literal("url")]),
+    /** Base64-encoded file content (for mode=file). */
+    fileContent: Type.Optional(Type.String()),
+    /** Original filename: SKILL.md, skill.zip, skill.tar.gz (for mode=file). */
+    fileName: Type.Optional(NonEmptyString),
+    /** URL to download from (for mode=url). */
+    url: Type.Optional(NonEmptyString),
+    /** Optional skill name override. Derived from content if not provided. */
+    skillName: Type.Optional(NonEmptyString),
+    /** Run LLM-based semantic analysis. Default: false. */
+    llmScan: Type.Optional(Type.Boolean()),
+    /** Confirm and save a previously scanned import (requires tempId). */
+    confirm: Type.Optional(Type.Boolean()),
+    /** Temp ID from a previous scan step to confirm. */
+    tempId: Type.Optional(NonEmptyString),
+  },
+  { additionalProperties: false },
+);
+
+export const SkillsScanParamsSchema = Type.Object(
+  {
+    skillKey: NonEmptyString,
+    /** Run LLM-based semantic analysis. Default: false. */
+    llmScan: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);

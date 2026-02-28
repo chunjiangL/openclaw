@@ -3,8 +3,10 @@ import type { ErrorShape } from "./types.js";
 export const ErrorCodes = {
   NOT_LINKED: "NOT_LINKED",
   NOT_PAIRED: "NOT_PAIRED",
+  NOT_FOUND: "NOT_FOUND",
   AGENT_TIMEOUT: "AGENT_TIMEOUT",
   INVALID_REQUEST: "INVALID_REQUEST",
+  INTERNAL: "INTERNAL",
   UNAVAILABLE: "UNAVAILABLE",
 } as const;
 

@@ -1,5 +1,44 @@
 import type { GatewayBrowserClient } from "../gateway.ts";
+import type { SkillScanSummary } from "../types.ts";
 import type { SkillStatusReport } from "../types.ts";
+
+// ---------------------------------------------------------------------------
+// Import flow types
+// ---------------------------------------------------------------------------
+
+export type ImportStep = "idle" | "input" | "scanning" | "review" | "confirming" | "done" | "error";
+
+export type ImportState = {
+  step: ImportStep;
+  mode: "file" | "url";
+  fileName: string;
+  fileContent: string; // base64
+  url: string;
+  scanSummary: SkillScanSummary | null;
+  tempId: string | null;
+  skillName: string;
+  llmScan: boolean;
+  error: string | null;
+};
+
+export function createImportState(): ImportState {
+  return {
+    step: "idle",
+    mode: "file",
+    fileName: "",
+    fileContent: "",
+    url: "",
+    scanSummary: null,
+    tempId: null,
+    skillName: "",
+    llmScan: false,
+    error: null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Skills state
+// ---------------------------------------------------------------------------
 
 export type SkillsState = {
   client: GatewayBrowserClient | null;
@@ -10,6 +49,7 @@ export type SkillsState = {
   skillsBusyKey: string | null;
   skillEdits: Record<string, string>;
   skillMessages: SkillMessageMap;
+  importState: ImportState;
 };
 
 export type SkillMessage = {
@@ -154,4 +194,105 @@ export async function installSkill(
   } finally {
     state.skillsBusyKey = null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Import flow controllers
+// ---------------------------------------------------------------------------
+
+export function toggleImportPanel(state: SkillsState) {
+  if (state.importState.step === "idle") {
+    state.importState = { ...createImportState(), step: "input" };
+  } else {
+    state.importState = createImportState();
+  }
+}
+
+export function updateImportMode(state: SkillsState, mode: "file" | "url") {
+  state.importState = { ...state.importState, mode };
+}
+
+export function updateImportUrl(state: SkillsState, url: string) {
+  state.importState = { ...state.importState, url };
+}
+
+export function updateImportLlmScan(state: SkillsState, llmScan: boolean) {
+  state.importState = { ...state.importState, llmScan };
+}
+
+export function updateImportFile(state: SkillsState, fileName: string, fileContent: string) {
+  state.importState = { ...state.importState, fileName, fileContent };
+}
+
+export async function submitImportScan(state: SkillsState) {
+  if (!state.client || !state.connected) {
+    return;
+  }
+
+  const imp = state.importState;
+  state.importState = { ...imp, step: "scanning", error: null };
+
+  try {
+    type ScanResult = { tempId: string; skillName: string; scanSummary: SkillScanSummary };
+    const params: Record<string, unknown> = {
+      mode: imp.mode,
+      llmScan: imp.llmScan,
+    };
+    if (imp.mode === "file") {
+      params.fileContent = imp.fileContent;
+      params.fileName = imp.fileName;
+    } else {
+      params.url = imp.url;
+    }
+    const result = await state.client.request<ScanResult>("skills.import", params);
+    if (result) {
+      state.importState = {
+        ...state.importState,
+        step: "review",
+        scanSummary: result.scanSummary,
+        tempId: result.tempId,
+        skillName: result.skillName,
+      };
+    }
+  } catch (err) {
+    state.importState = {
+      ...state.importState,
+      step: "error",
+      error: getErrorMessage(err),
+    };
+  }
+}
+
+export async function confirmImport(state: SkillsState) {
+  if (!state.client || !state.connected) {
+    return;
+  }
+
+  const imp = state.importState;
+  if (!imp.tempId) {
+    return;
+  }
+
+  state.importState = { ...imp, step: "confirming" };
+
+  try {
+    await state.client.request("skills.import", {
+      mode: imp.mode,
+      confirm: true,
+      tempId: imp.tempId,
+      skillName: imp.skillName,
+    });
+    state.importState = { ...state.importState, step: "done" };
+    await loadSkills(state, { clearMessages: true });
+  } catch (err) {
+    state.importState = {
+      ...state.importState,
+      step: "error",
+      error: getErrorMessage(err),
+    };
+  }
+}
+
+export function cancelImport(state: SkillsState) {
+  state.importState = createImportState();
 }

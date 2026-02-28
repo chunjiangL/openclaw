@@ -44,9 +44,17 @@ import { loadNodes } from "./controllers/nodes.ts";
 import { loadPresence } from "./controllers/presence.ts";
 import { deleteSession, loadSessions, patchSession } from "./controllers/sessions.ts";
 import {
+  cancelImport,
+  confirmImport,
   installSkill,
   loadSkills,
   saveSkillApiKey,
+  submitImportScan,
+  toggleImportPanel,
+  updateImportFile,
+  updateImportLlmScan,
+  updateImportMode,
+  updateImportUrl,
   updateSkillEdit,
   updateSkillEnabled,
 } from "./controllers/skills.ts";
@@ -690,8 +698,19 @@ export function renderApp(state: AppViewState) {
                 edits: state.skillEdits,
                 messages: state.skillMessages,
                 busyKey: state.skillsBusyKey,
+                importState: state.importState,
+                importCallbacks: {
+                  onModeChange: (mode) => updateImportMode(state, mode),
+                  onFileSelect: (name, content) => updateImportFile(state, name, content),
+                  onUrlChange: (url) => updateImportUrl(state, url),
+                  onLlmScanToggle: (enabled) => updateImportLlmScan(state, enabled),
+                  onScan: () => submitImportScan(state),
+                  onConfirm: () => confirmImport(state),
+                  onCancel: () => cancelImport(state),
+                },
                 onFilterChange: (next) => (state.skillsFilter = next),
                 onRefresh: () => loadSkills(state, { clearMessages: true }),
+                onToggleImport: () => toggleImportPanel(state),
                 onToggle: (key, enabled) => updateSkillEnabled(state, key, enabled),
                 onEdit: (key, value) => updateSkillEdit(state, key, value),
                 onSaveKey: (key) => saveSkillApiKey(state, key),

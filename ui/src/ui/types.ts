@@ -757,6 +757,31 @@ export type SkillStatusReport = {
   skills: SkillStatusEntry[];
 };
 
+export type SkillScanFinding = {
+  ruleId: string;
+  severity: "info" | "warn" | "critical";
+  file: string;
+  line: number;
+  message: string;
+  evidence: string;
+  source?: "regex" | "llm";
+};
+
+export type LlmScanResult = {
+  riskLevel: "safe" | "low" | "medium" | "high" | "critical";
+  reasoning: string;
+  findings: SkillScanFinding[];
+};
+
+export type SkillScanSummary = {
+  scannedFiles: number;
+  critical: number;
+  warn: number;
+  info: number;
+  findings: SkillScanFinding[];
+  llmAnalysis?: LlmScanResult;
+};
+
 export type StatusSummary = Record<string, unknown>;
 
 export type HealthSnapshot = Record<string, unknown>;

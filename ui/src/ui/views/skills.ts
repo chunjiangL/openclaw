@@ -1,7 +1,8 @@
 import { html, nothing } from "lit";
-import type { SkillMessageMap } from "../controllers/skills.ts";
+import type { ImportState, SkillMessageMap } from "../controllers/skills.ts";
 import type { SkillStatusEntry, SkillStatusReport } from "../types.ts";
 import { clampText } from "../format.ts";
+import { renderSkillsImport, type SkillsImportCallbacks } from "./skills-import.ts";
 
 type SkillGroup = {
   id: string;
@@ -50,8 +51,11 @@ export type SkillsProps = {
   edits: Record<string, string>;
   busyKey: string | null;
   messages: SkillMessageMap;
+  importState: ImportState;
+  importCallbacks: SkillsImportCallbacks;
   onFilterChange: (next: string) => void;
   onRefresh: () => void;
+  onToggleImport: () => void;
   onToggle: (skillKey: string, enabled: boolean) => void;
   onEdit: (skillKey: string, value: string) => void;
   onSaveKey: (skillKey: string) => void;
@@ -75,10 +79,17 @@ export function renderSkills(props: SkillsProps) {
           <div class="card-title">Skills</div>
           <div class="card-sub">Bundled, managed, and workspace skills.</div>
         </div>
-        <button class="btn" ?disabled=${props.loading} @click=${props.onRefresh}>
-          ${props.loading ? "Loading…" : "Refresh"}
-        </button>
+        <div class="row" style="gap: 8px;">
+          <button class="btn" @click=${props.onToggleImport}>
+            ${props.importState.step !== "idle" ? "Close Import" : "Import"}
+          </button>
+          <button class="btn" ?disabled=${props.loading} @click=${props.onRefresh}>
+            ${props.loading ? "Loading…" : "Refresh"}
+          </button>
+        </div>
       </div>
+
+      ${renderSkillsImport(props.importState, props.importCallbacks)}
 
       <div class="filters" style="margin-top: 14px;">
         <label class="field" style="flex: 1;">

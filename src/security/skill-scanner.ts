@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { LlmScanProvider } from "./skill-scanner-llm.js";
 import { hasErrnoCode } from "../infra/errors.js";
 
 // ---------------------------------------------------------------------------
@@ -8,6 +9,8 @@ import { hasErrnoCode } from "../infra/errors.js";
 
 export type SkillScanSeverity = "info" | "warn" | "critical";
 
+export type SkillScanFindingSource = "regex" | "llm";
+
 export type SkillScanFinding = {
   ruleId: string;
   severity: SkillScanSeverity;
@@ -15,6 +18,14 @@ export type SkillScanFinding = {
   line: number;
   message: string;
   evidence: string;
+  /** Origin of this finding. Defaults to "regex" for backward compatibility. */
+  source?: SkillScanFindingSource;
+};
+
+export type LlmScanResult = {
+  riskLevel: "safe" | "low" | "medium" | "high" | "critical";
+  reasoning: string;
+  findings: SkillScanFinding[];
 };
 
 export type SkillScanSummary = {
@@ -23,12 +34,16 @@ export type SkillScanSummary = {
   warn: number;
   info: number;
   findings: SkillScanFinding[];
+  /** Present when LLM analysis was requested and completed. */
+  llmAnalysis?: LlmScanResult;
 };
 
 export type SkillScanOptions = {
   includeFiles?: string[];
   maxFiles?: number;
   maxFileBytes?: number;
+  /** When provided, runs LLM-based semantic analysis after the regex pass. */
+  llmProvider?: LlmScanProvider;
 };
 
 // ---------------------------------------------------------------------------
@@ -412,6 +427,8 @@ export async function scanDirectoryWithSummary(
   const allFindings: SkillScanFinding[] = [];
   let scannedFiles = 0;
 
+  const sourceContents: Array<{ path: string; content: string }> = [];
+
   for (const file of files) {
     const source = await readScannableSource(file, scanOptions.maxFileBytes);
     if (source == null) {
@@ -420,6 +437,30 @@ export async function scanDirectoryWithSummary(
     scannedFiles += 1;
     const findings = scanSource(source, file);
     allFindings.push(...findings);
+    sourceContents.push({ path: file, content: source });
+  }
+
+  // Read SKILL.md for LLM analysis context (it may not be in the scannable set).
+  let skillMdContent: string | undefined;
+  const skillMdPath = path.join(dirPath, "SKILL.md");
+  try {
+    skillMdContent = await fs.readFile(skillMdPath, "utf-8");
+  } catch {
+    // SKILL.md not found or unreadable -- LLM analysis will still work with source files only.
+  }
+
+  let llmAnalysis: LlmScanResult | undefined;
+  if (opts?.llmProvider && (skillMdContent || sourceContents.length > 0)) {
+    try {
+      const { runLlmScan } = await import("./skill-scanner-llm.js");
+      llmAnalysis = await runLlmScan({
+        provider: opts.llmProvider,
+        skillMdContent: skillMdContent ?? "",
+        sourceFiles: sourceContents,
+      });
+    } catch {
+      // LLM analysis failure is non-blocking -- regex results are still returned.
+    }
   }
 
   return {
@@ -428,5 +469,6 @@ export async function scanDirectoryWithSummary(
     warn: allFindings.filter((f) => f.severity === "warn").length,
     info: allFindings.filter((f) => f.severity === "info").length,
     findings: allFindings,
+    llmAnalysis,
   };
 }
