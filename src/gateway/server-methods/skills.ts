@@ -501,7 +501,7 @@ export const skillsHandlers: GatewayRequestHandlers = {
 
       // Run security scan
       const cfg = loadConfig();
-      const llmProvider = p.llmScan ? createLlmScanProvider(cfg) : undefined;
+      const llmProvider = p.llmScan ? createLlmScanProvider(cfg, { force: true }) : undefined;
       const scanSummary = await scanDirectoryWithSummary(skillDir, {
         llmProvider: llmProvider ?? undefined,
       });
@@ -571,7 +571,7 @@ export const skillsHandlers: GatewayRequestHandlers = {
     }
 
     try {
-      const llmProvider = p.llmScan ? createLlmScanProvider(cfg) : undefined;
+      const llmProvider = p.llmScan ? createLlmScanProvider(cfg, { force: true }) : undefined;
       const scanSummary = await scanDirectoryWithSummary(skillDir, {
         llmProvider: llmProvider ?? undefined,
       });

@@ -1,20 +1,35 @@
+import { type Api, type Context, complete, type Model } from "@mariozechner/pi-ai";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import type { LlmScanProvider } from "./skill-scanner-llm.js";
+import { resolveOpenClawAgentDir } from "../agents/agent-paths.js";
+import { getApiKeyForModel, requireApiKey } from "../agents/model-auth.js";
+import { ensureOpenClawModelsJson } from "../agents/models-config.js";
+import { discoverAuthStorage, discoverModels } from "../agents/pi-model-discovery.js";
 
 /**
- * Creates an LlmScanProvider from the OpenClaw configuration.
+ * Creates an LlmScanProvider that reuses OpenClaw's existing auth
+ * (including OAuth tokens from configured agents) via the pi-ai SDK.
  *
- * Returns `null` when LLM scanning is not configured or no usable API key
- * is available. The caller should fall back to regex-only scanning.
+ * When `force` is true, skips the `security.llmScan.enabled` check
+ * (used when the user explicitly enables AI analysis from the UI).
+ *
+ * Returns `null` when no usable auth/model is available.
  */
-export function createLlmScanProvider(cfg: OpenClawConfig): LlmScanProvider | null {
+export function createLlmScanProvider(
+  cfg: OpenClawConfig,
+  opts?: { force?: boolean },
+): LlmScanProvider | null {
   const llmScanCfg = cfg.security?.llmScan;
-  if (!llmScanCfg?.enabled) {
+  if (!opts?.force && !llmScanCfg?.enabled) {
     return null;
   }
 
-  // Resolve model identifier. Default to a cheap, fast model.
-  const modelId = llmScanCfg.model ?? "openai/gpt-4o-mini";
+  // Default to the main agent's primary model, or allow override.
+  const modelId = llmScanCfg?.model ?? resolveDefaultModel(cfg);
+  if (!modelId) {
+    return null;
+  }
+
   const [providerKey, ...modelParts] = modelId.split("/");
   const modelName = modelParts.join("/");
 
@@ -22,36 +37,50 @@ export function createLlmScanProvider(cfg: OpenClawConfig): LlmScanProvider | nu
     return null;
   }
 
-  // Resolve API key from environment or config.
-  const apiKey = resolveApiKey(providerKey, cfg);
-  if (!apiKey) {
-    return null;
-  }
-
-  const endpoint = resolveEndpoint(providerKey);
-  if (!endpoint) {
-    return null;
-  }
-
   return {
     async complete(params) {
-      const body = buildRequestBody(providerKey, modelName, params);
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-      });
+      const agentDir = resolveOpenClawAgentDir();
 
-      if (!response.ok) {
-        const text = await response.text().catch(() => "");
-        throw new Error(`LLM API error (${response.status}): ${text.slice(0, 200)}`);
+      // Ensure models.json is populated so the registry can find the model.
+      await ensureOpenClawModelsJson(cfg, agentDir);
+
+      const authStorage = discoverAuthStorage(agentDir);
+      const modelRegistry = discoverModels(authStorage, agentDir);
+
+      const model = modelRegistry.find(providerKey, modelName) as Model<Api> | null;
+      if (!model) {
+        throw new Error(`Unknown model: ${providerKey}/${modelName}`);
       }
 
-      const json = (await response.json()) as Record<string, unknown>;
-      return extractResponseText(providerKey, json);
+      const apiKeyInfo = await getApiKeyForModel({
+        model,
+        cfg,
+        agentDir,
+      });
+      const apiKey = requireApiKey(apiKeyInfo, model.provider);
+      authStorage.setRuntimeApiKey(model.provider, apiKey);
+
+      const context: Context = {
+        systemPrompt: params.systemPrompt,
+        messages: [
+          {
+            role: "user",
+            content: params.userPrompt,
+            timestamp: Date.now(),
+          },
+        ],
+      };
+
+      const message = await complete(model, context, {
+        apiKey,
+        maxTokens: 4096,
+      });
+
+      // Extract text from the response.
+      return message.content
+        .filter((c) => c.type === "text")
+        .map((c) => (c as { type: "text"; text: string }).text)
+        .join("\n");
     },
   };
 }
@@ -60,87 +89,39 @@ export function createLlmScanProvider(cfg: OpenClawConfig): LlmScanProvider | nu
 // Helpers
 // ---------------------------------------------------------------------------
 
-function resolveApiKey(providerKey: string, cfg: OpenClawConfig): string | undefined {
-  // Check well-known environment variables first, then fall back to config.
-  const envMap: Record<string, string> = {
-    openai: "OPENAI_API_KEY",
-    anthropic: "ANTHROPIC_API_KEY",
-    google: "GOOGLE_API_KEY",
-    "google-gemini-cli": "GOOGLE_API_KEY",
-    zai: "ZAI_API_KEY",
-  };
-
-  const envVar = envMap[providerKey];
-  if (envVar) {
-    const fromEnv = process.env[envVar];
-    if (fromEnv) {
-      return fromEnv;
+function resolveDefaultModel(cfg: OpenClawConfig): string | undefined {
+  // Try agent defaults first (agents.defaults.model.primary).
+  const defaults = cfg.agents?.defaults;
+  if (defaults) {
+    const defModel = (defaults as Record<string, unknown>).model;
+    if (typeof defModel === "string") {
+      return defModel;
+    }
+    if (defModel && typeof defModel === "object") {
+      const primary = (defModel as Record<string, unknown>).primary;
+      if (typeof primary === "string") {
+        return primary;
+      }
     }
   }
 
-  // Check config env vars.
-  const envSection = cfg.env;
-  if (envSection && envVar) {
-    const fromCfg = envSection[envVar];
-    if (typeof fromCfg === "string") {
-      return fromCfg;
+  // Fall back to the first agent in the list.
+  const agents = cfg.agents?.list;
+  if (Array.isArray(agents)) {
+    for (const agent of agents) {
+      if (agent && typeof agent === "object") {
+        const agentModel = (agent as Record<string, unknown>).model;
+        if (typeof agentModel === "string") {
+          return agentModel;
+        }
+        if (agentModel && typeof agentModel === "object") {
+          const primary = (agentModel as Record<string, unknown>).primary;
+          if (typeof primary === "string") {
+            return primary;
+          }
+        }
+      }
     }
   }
-
   return undefined;
-}
-
-function resolveEndpoint(providerKey: string): string | undefined {
-  const endpoints: Record<string, string> = {
-    openai: "https://api.openai.com/v1/chat/completions",
-    "openai-codex": "https://api.openai.com/v1/chat/completions",
-    anthropic: "https://api.anthropic.com/v1/messages",
-    google: "https://generativelanguage.googleapis.com/v1beta/chat/completions",
-    "google-gemini-cli": "https://generativelanguage.googleapis.com/v1beta/chat/completions",
-    zai: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-  };
-  return endpoints[providerKey];
-}
-
-function buildRequestBody(
-  providerKey: string,
-  modelName: string,
-  params: { systemPrompt: string; userPrompt: string },
-): Record<string, unknown> {
-  if (providerKey === "anthropic") {
-    return {
-      model: modelName,
-      max_tokens: 4096,
-      system: params.systemPrompt,
-      messages: [{ role: "user", content: params.userPrompt }],
-    };
-  }
-
-  // OpenAI-compatible format (works for OpenAI, Google, Z.AI, etc.)
-  return {
-    model: modelName,
-    max_tokens: 4096,
-    messages: [
-      { role: "system", content: params.systemPrompt },
-      { role: "user", content: params.userPrompt },
-    ],
-  };
-}
-
-function extractResponseText(providerKey: string, json: Record<string, unknown>): string {
-  if (providerKey === "anthropic") {
-    // Anthropic Messages API format
-    const content = json.content as Array<{ type: string; text?: string }> | undefined;
-    if (Array.isArray(content)) {
-      return content
-        .filter((b) => b.type === "text" && b.text)
-        .map((b) => b.text)
-        .join("\n");
-    }
-    return "";
-  }
-
-  // OpenAI-compatible format
-  const choices = json.choices as Array<{ message?: { content?: string } }> | undefined;
-  return choices?.[0]?.message?.content ?? "";
 }

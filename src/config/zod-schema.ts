@@ -286,6 +286,18 @@ export const OpenClawSchema = z
       })
       .strict()
       .optional(),
+    security: z
+      .object({
+        llmScan: z
+          .object({
+            enabled: z.boolean().optional(),
+            model: z.string().optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
     messages: MessagesSchema,
     commands: CommandsSchema,
     approvals: ApprovalsSchema,
